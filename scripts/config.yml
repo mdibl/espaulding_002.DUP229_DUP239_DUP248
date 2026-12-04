@@ -1,0 +1,139 @@
+# WormLab pipeline configuration: DUP229 / DUP239 / DUP248 / N2 experiment (Nov 2026).
+# This file describes ONE dataset. For a new experiment, copy the pipeline and edit: metadata_files, design, files.
+# Raw-data folders (WORMLAB_*) are found at or above the folder holding scripts/; output_dir is relative to that folder.
+# All thresholds live here; scripts must not hard-code numbers.
+
+paths:
+  data_dir: WORMLAB_DATA_FILES
+  metadata_dir: WORMLAB_METADATA
+  project_dir: WORMLAB_PROJECT_FILES
+  video_dir: WORMLAB_VIDEO_FILES
+  output_dir: output
+  # Track repair is finished by hand in WormLab and re-exported with a 'repair' suffix (in the file name or folder name).
+  # When a ring has any repaired files, step 1 uses only those for that ring; otherwise the original exports.
+  repair_pattern: repair
+  prefer_repaired: true
+
+metadata_files:
+  # Sample sheets: columns Round, Ring, Cipher, Date (+ Genotype in the unblinded sheet). Each ring's cipher and strain
+  # are read from these sheets; ciphers may be any letter and may differ between rounds.
+  blinded: DUP229_239_248_N2_BLINDED_SAMPLESHEET.xlsx
+  unblinded: DUP229_239_248_N2_UNBLINDED_SAMPLESHEET.xlsx
+  # Conditions sheet: one row per round, 10 columns in a fixed order; per-ring values packed as "A: ... B: ...".
+  conditions: DUP229_239_248_N2_CONDITIONS.xlsx
+
+design:
+  n_rounds: 12             # round = plate; 2 plates per day
+  n_rings: 3
+  day_of_round: {"1": 1, "2": 1, "3": 2, "4": 2, "5": 3, "6": 3, "7": 4, "8": 4, "9": 5, "10": 5, "11": 6, "12": 6}
+  # Strains in plotting/table order; the first is the reference that every other strain is compared against.
+  strains: [N2, DUP229, DUP239, DUP248]
+  n_midline_points: 17
+  worms_per_ring: 5        # used as the expected count for every recording
+
+files:
+  # WormLab export names: BatchExport[_<smoothing_word>][.csv]_<Metric>[Track_<n>].csv
+  # This dataset was exported without a smoothing word (BatchExport_Area.csv); the N2/RM2209 set used KALMANSMOOTHED.
+  smoothing_word: ""
+  # Metrics exported once per ring (files with one column per track). Every ring is checked for all of them.
+  per_ring_metrics: [Area, Bending Angle - Mid-Point, Body & shape Statistics, Fit, Length, Omega Bend, Wavelength,
+                     Width, Direction, Mobility, Moving Average Speed, Pirouette, Position Speed Statistics, Position,
+                     Reversal, Smoothed Speed, Speed, Track Summary,
+                     # swimming metrics (new in this dataset; Activity, Wave Initiation Rate, Stretch, Asymmetry and Self Contact Dist are analysed)
+                     Activity, Asymmetry, Attenuation, Body Wave Number, Brush Stroke, Curling,
+                     Dynamic Amplitude (Stretch), Reverse Swim, Self Contact Dist, Swimming Speed, Swimming Statistics,
+                     Wave Initiation Rate]
+
+recording:
+  fps_default: 14          # used only if .wpr is unreadable
+  scale_tolerance: 0.01    # um/px; .wpr vs conditions-sheet scale agreement
+
+qc:
+  max_speed_um_s: 1000     # per-frame centroid step speed above this = implausible jump (~71 um/frame at 14 fps).
+                           # Normal centroid jitter reaches ~400-800 um/s (99.9th pct ~800), so do not set lower.
+  fit_min: 0.8             # WormLab Fit (fraction of contour fit) below this = poor fit
+  low_fit_frac: 0.2        # track flagged low_fit if more than this fraction of frames < fit_min
+  size_mad_k: 4            # frame is a size outlier if |x - median| > k * MAD (Length, Area)
+  size_outlier_frac: 0.1   # track flagged if more than this fraction of frames are size outliers
+  flat_run_frames: 70      # longest run of identical Length values >= this = carried-forward value
+  edge_margin_um: 500      # distance from the camera field-of-view border counted as "near edge"
+  edge_heavy_frac: 0.5     # track flagged edge_heavy if more than this fraction of frames near edge
+  ring_radius_quantile: 0.995  # informational ring-circle fit (not used for flags: worms often occupy only part of the ring)
+  debris_max_frames: 14    # debris candidate: shorter than this ...
+  debris_max_path_um: 100  # ... AND path length below this
+  full_length_frac: 0.9    # "full-length" worm covers at least this fraction of the recording
+  worm_min_frames: 420     # QC pass: worm present at least this many frames (30 s)
+  worm_min_coverage: 0.5   # QC pass: present frames / span of worm
+  min_pct_time_all_tracked: 50  # status CHECK when all worms are individually tracked for less than this % of the video
+  expected_min_frames: 140 # diagnostic max_sustained_concurrent = most QC-passing worms seen together for >= this many frames
+
+repair:
+  # 1. pre-split of tracks at identity jumps
+  jump_min_um: 250         # split a track where one centroid step exceeds this (~1/4 body length in 1/14 s)
+  size_step_frac: 0.5      # ... or median Length over 7 frames jumps by more than this fraction
+  size_step_window: 7
+  # 2. segment classes
+  min_seg_frames: 14
+  min_seg_path_um: 100
+  area_min_um2: 20000
+  area_max_um2: 400000
+  blob_area_ratio: 1.6     # median segment area > ratio * ring median single-worm area => merged blob
+  blob_length_ratio: 1.6
+  small_area_ratio: 0.6    # worm segment with median area < ratio * reference area => flag_small_object (fails QC)
+  stationary_max_um: 200   # worm segment never > this from its median position => flag_stationary (info only:
+                           # slow mutant strains may barely move, so this is not a QC failure)
+  # 3. candidate links
+  max_gap_frames: 70       # 5 s at 14 fps
+  link_speed_um_s: 400     # max sustained worm speed used to bound the distance across a gap
+  overlap_tol_frames: 0    # allowed overlap between end of A and start of B
+  base_link_um: 300        # allowed distance at gap 0 (centroid noise + body-shape change)
+  # Edge re-entry: A ends and B starts within qc.edge_margin_um of the field-of-view border. Only part of the body is
+  # visible there, so the centroid jumps by up to ~1 body length, and the worm may be out of view for a while.
+  edge_base_link_um: 1000
+  edge_max_gap_frames: 420 # 30 s; re-entries with gap > max_gap_frames are low confidence
+  vel_window: 14
+  max_pred_frames: 28      # cap velocity extrapolation
+  w_dist: 1.0
+  w_gap: 0.5
+  w_size: 1.0
+  w_area: 0.5
+  w_heading: 0.25
+  heading_min_speed_um_s: 50  # heading term only used when both fragments move faster than this
+  c_nolink: 1.5            # cost of leaving an end or a start unlinked
+  min_link_p: 0.2          # a candidate link is only applied if the learned model gives it at least this probability
+  clump_unmatched_weight: 0.1  # weight for "worm left the clump unobserved / entered unseen" when scoring clump matchings
+  max_clump_worms: 6       # clumps with more fragments in or out than this are not enumerated (left for review)
+  # 5. collisions
+  collision_radius_um: 800
+  collision_window_frames: 70
+  max_blob_bridge_frames: 280  # link identities across a merged blob only if it lasts <= this (20 s)
+  # 6. confidence
+  conf_high: 0.6
+  margin_min: 0.3
+
+link_model:
+  # Learned from WormLab's own unbroken tracks (see output/2_track_repair/REPAIR_METHOD.md)
+  min_train_frames: 560    # tracks at least this long (40 s) are used as ground truth
+  breaks_per_track: 30     # artificial breaks cut into each such track
+  hard_case_weight: 3      # break points near the edge / in turns / near other worms are this much more likely to be sampled
+  turn_hard_rad: 1.0       # heading change over 0.5 s counted as a turn
+  min_identity_frames: 1400  # tracks used to learn long-gap (clump) identity cues: >= 100 s
+  identity_pairs_per_track: 10
+  identity_window: 42      # body size for identity matching = median over 3 s ...
+  identity_offset: 14      # ... measured 1 s away from the clump (size is distorted while worms merge / separate)
+  seed: 1
+
+contact:
+  prefilter_um: 1200       # only worm pairs whose centroids are closer than this are checked (~1 body length + margin)
+  crowd_radius_um: 1000    # "other worms nearby" radius used as context by the link model
+  touch_um: 80             # touching = midline-to-midline distance below ~1 body width (median width 80 um)
+  merge_gap_frames: 3      # touching runs separated by <= this many frames form one bout
+  min_bout_frames: 3       # shorter bouts are dropped
+
+stats:
+  min_worm_duration_s: 30  # worms shorter than this are excluded from the genotype comparison (QC already requires 30 s)
+
+plots:
+  width_in: 14
+  height_in: 9
+  dpi: 300
